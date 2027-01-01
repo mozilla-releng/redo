@@ -231,7 +231,7 @@ tasks:
                           features:
                               taskclusterProxy: true
 
-                          image: mozillareleases/taskgraph:decision-v25.0.0@sha256:02fd7de2db771978bac153ab869bdc1860c958fe8e35463d2a29b3683f0a77c8
+                          image: mozillareleases/taskgraph:decision-v25.2.0@sha256:a15451ff7a8608de53e23eb6a82d958ee0c64b7f03fc98eecd79c193b17c87a1
                           maxRunTime: 1800
 
                           command:
