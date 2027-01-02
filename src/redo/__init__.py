@@ -100,6 +100,7 @@ def retry(
     args=(),
     kwargs={},
     log_args=True,
+    retry_if=None,
 ):
     """
     Calls an action function until it succeeds, or we give up.
@@ -119,8 +120,8 @@ def retry(
         retry_exceptions (tuple): tuple of exceptions to be caught. If other
                                   exceptions are raised by action(), then these
                                   are immediately re-raised to the caller.
-        cleanup (callable): optional; called if one of `retry_exceptions` is
-                            caught. No arguments are passed to the cleanup
+        cleanup (callable): optional; called for each exception accepted by
+                            both filters. No arguments are passed to the cleanup
                             function; if your cleanup requires arguments,
                             consider using functools.partial or a lambda
                             function.
@@ -128,13 +129,15 @@ def retry(
         kwargs (dict): keyword arguments to call `action` with
         log_args (bool): whether or not to include args and kwargs in log
                          messages. Defaults to True.
+        retry_if (callable): optional predicate called with each exception
+                             matching `retry_exceptions`. A false result
+                             re-raises it before cleanup or sleep.
 
     Returns:
         Whatever action(*args, **kwargs) returns
 
     Raises:
-        Whatever action(*args, **kwargs) raises. `retry_exceptions` are caught
-        up until the last attempt, in which case they are re-raised.
+        Exceptions that fail either filter or exhaust the attempts are re-raised.
 
     Example:
         >>> count = 0
@@ -170,7 +173,9 @@ def retry(
             logfn_args = log_attempt_args + (n,)
             logfn(*logfn_args)
             return action(*args, **kwargs)
-        except retry_exceptions:
+        except retry_exceptions as exc:
+            if retry_if is not None and not retry_if(exc):
+                raise
             log.debug("retry: Caught exception: ", exc_info=True)
             if cleanup:
                 cleanup()
@@ -287,6 +292,7 @@ async def retry_async(
     args: Sequence[Any] = (),
     kwargs: Optional[Dict[str, Any]] = None,
     sleeptime_kwargs: Optional[Dict[str, Any]] = None,
+    retry_if: Optional[Callable[[BaseException], bool]] = None,
 ) -> Any:
     """Retry ``func``, where ``func`` is an awaitable.
 
@@ -302,19 +308,23 @@ async def retry_async(
             {}.
         sleeptime_kwargs (dict, optional): the kwargs to pass to ``sleeptime_callback``.
             If None, use {}.  Defaults to None.
+        retry_if (callable, optional): synchronous predicate called with each
+            exception matching ``retry_exceptions``. A false result re-raises it
+            immediately.
     Returns:
         object: the value from a successful ``function`` call
     Raises:
-        Exception: the exception from a failed ``function`` call, either outside
-            of the retry_exceptions, or one of those if we pass the max
-            ``attempts``.
+        Exception: the original exception if either filter rejects it or the
+            attempts are exhausted.
     """
     kwargs = kwargs or {}
     attempt = 1
     while True:
         try:
             return await func(*args, **kwargs)
-        except retry_exceptions:
+        except retry_exceptions as exc:
+            if retry_if is not None and not retry_if(exc):
+                raise
             attempt += 1
             _check_number_of_attempts(attempt, attempts, func, "retry_async")
             await asyncio.sleep(_define_sleep_time(sleeptime_kwargs, sleeptime_callback, attempt, func, "retry_async"))
@@ -342,6 +352,7 @@ def _define_sleep_time(
 def retriable_async(
     retry_exceptions: Union[Type[BaseException], Tuple[Type[BaseException], ...]] = Exception,
     sleeptime_kwargs: Optional[Dict[str, Any]] = None,
+    retry_if: Optional[Callable[[BaseException], bool]] = None,
 ) -> Callable[..., Callable[..., Awaitable[Any]]]:
     """Decorate a function by wrapping ``retry_async`` around.
 
@@ -350,6 +361,9 @@ def retriable_async(
             Defaults to ``Exception``.
         sleeptime_kwargs (dict, optional): the kwargs to pass to ``sleeptime_callback``.
             If None, use {}.  Defaults to None.
+        retry_if (callable, optional): synchronous predicate called with each
+            exception matching ``retry_exceptions``. A false result re-raises it
+            immediately.
     Returns:
         function: the decorated function
     """
@@ -363,6 +377,7 @@ def retriable_async(
                 args=args,
                 kwargs=kwargs,
                 sleeptime_kwargs=sleeptime_kwargs,
+                retry_if=retry_if,
             )
 
         return wrapped

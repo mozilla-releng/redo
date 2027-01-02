@@ -240,3 +240,39 @@ class TestRetry(unittest.TestCase):
         """Ensure that retrier yields the sleep time"""
         for real_sleeptime in retrier(attempts=3, sleeptime=1, sleepscale=1, jitter=0):
             self.assertEqual(real_sleeptime, 1)
+
+    def test_retry_if_filters_exceptions_of_the_same_type(self):
+        temporary = ValueError("temporary")
+        permanent = ValueError("permanent")
+        action = mock.Mock(side_effect=[temporary, permanent, "unexpected"])
+        cleanup = mock.Mock()
+
+        @retriable(retry_exceptions=(ValueError,), retry_if=lambda exc: str(exc) == "temporary", cleanup=cleanup, jitter=0)
+        def run():
+            return action()
+
+        with mock.patch("time.sleep") as sleep, self.assertRaises(ValueError) as raised:
+            run()
+        self.assertIs(raised.exception, permanent)
+        self.assertEqual(action.call_count, 2)
+        cleanup.assert_called_once_with()
+        sleep.assert_called_once_with(60)
+
+    def test_retry_if_only_checks_matching_exceptions(self):
+        predicate = mock.Mock(return_value=True)
+        with self.assertRaises(NewError):
+            retry(_raiseCustomException, retry_exceptions=(OtherError,), retry_if=predicate)
+        predicate.assert_not_called()
+
+    def test_retry_if_context_manager(self):
+        predicate = mock.Mock(return_value=True)
+        with retrying(_succeedOnSecondAttempt, retry_if=predicate) as run:
+            run()
+        self.assertEqual(ATTEMPT_N, 3)
+        predicate.assert_called_once_with(mock.ANY)
+
+    def test_retry_if_propagates_predicate_errors(self):
+        predicate = mock.Mock(side_effect=RuntimeError("broken predicate"))
+        with self.assertRaisesRegex(RuntimeError, "broken predicate"):
+            retry(_alwaysFail, retry_if=predicate)
+        self.assertEqual(predicate.call_count, 1)

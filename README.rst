@@ -64,8 +64,8 @@ A generator function that sleeps between retries, handles exponential back off a
     ...     print("max tries hit")
     max tries hit
 
-retry(action, attempts=5, sleeptime=60, max_sleeptime=5 * 60, sleepscale=1.5, jitter=1, retry_exceptions=(Exception,), cleanup=None, args=(), kwargs={})  
---------------------------------------------------------------------------------------------------------------------------------------------------------
+retry(action, attempts=5, sleeptime=60, max_sleeptime=5 * 60, sleepscale=1.5, jitter=1, retry_exceptions=(Exception,), cleanup=None, args=(), kwargs={}, log_args=True, retry_if=None)
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 Calls an action function until it succeeds, or we give up.
 
@@ -78,13 +78,15 @@ Calls an action function until it succeeds, or we give up.
 5. **sleepscale (float):** how much to multiply the sleep time by each iteration; defaults to 1.5
 6. **jitter (int):** random jitter to introduce to sleep time each iteration. The amount is chosen at random between ``[-jitter, +jitter]`` defaults to 1
 7. **retry_exceptions (tuple):** tuple of exceptions to be caught. If other exceptions are raised by ``action()``, then these are immediately re-raised to the caller.
-8. **cleanup (callable):** optional; called if one of ``retry_exceptions`` is caught. No arguments are passed to the cleanup function; if your cleanup requires arguments, consider using ``functools.partial`` or a ``lambda`` function.
+8. **cleanup (callable):** optional; called on each failure accepted by both filters, including the last attempt. No arguments are passed to the cleanup function; if your cleanup requires arguments, consider using ``functools.partial`` or a ``lambda`` function.
 9. **args (tuple):** positional arguments to call ``action`` with
 10. **kwargs (dict):** keyword arguments to call ``action`` with
+11. **log_args (bool):** include arguments in log messages; defaults to ``True``
+12. **retry_if (callable):** optional predicate called with each exception matching ``retry_exceptions``. A false result re-raises the exception immediately, before cleanup or sleep.
 
 **Output:** Whatever action(\*args, \*\*kwargs) returns
  
-**Output:** Whatever action(\*args, \*\*kwargs) raises. ``retry_exceptions`` are caught up until the last attempt, in which case they are re-raised.
+**Raises:** The original exception if either filter rejects it or the attempts are exhausted.
 
 **Example:**
 
@@ -104,8 +106,8 @@ Calls an action function until it succeeds, or we give up.
     3
     'success!'
 
-retry_async(func, attempts=5, sleeptime_callback=calculate_sleep_time, retry_exceptions=Exception, args=(), kwargs={}, sleeptime_kwargs=None)
----------------------------------------------------------------------------------------------------------------------------------------------
+retry_async(func, attempts=5, sleeptime_callback=calculate_sleep_time, retry_exceptions=Exception, args=(), kwargs={}, sleeptime_kwargs=None, retry_if=None)
+------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 An asynchronous function that retries a given async callable.
 
@@ -118,8 +120,9 @@ An asynchronous function that retries a given async callable.
 5. **args (list):** arguments to pass to `func`
 6. **kwargs (dict):** keyword arguments to pass to `func`
 7. **sleeptime_kwargs (dict):** keyword arguments to pass to `sleeptime_callback`
+8. **retry_if (callable):** optional synchronous predicate with the same behavior as in ``retry``.
 
-**Output:** The value from a successful `func` call or raises an exception after exceeding attempts.
+**Output:** The value from a successful ``func`` call. An exception is re-raised if either filter rejects it or the attempts are exhausted.
 
 **Example:**
 
@@ -157,8 +160,16 @@ A decorator factory for ``retry()``. Wrap your function in ``@retriable(...)`` t
     3
     'success!'
 
-retriable_async(retry_exceptions=Exception, sleeptime_kwargs=None)
-------------------------------------------------------------------
+Use ``retry_if`` to distinguish failures of the same type. For example, retry an
+``OSError`` only when the resource is temporarily unavailable::
+
+    >>> import errno
+    >>> @retriable(retry_exceptions=(OSError,), retry_if=lambda exc: exc.errno == errno.EAGAIN)
+    ... def read_chunk(stream):
+    ...     return stream.read(1024)
+
+retriable_async(retry_exceptions=Exception, sleeptime_kwargs=None, retry_if=None)
+---------------------------------------------------------------------------------
 
 A decorator for asynchronously retrying a function.
 
@@ -166,6 +177,7 @@ A decorator for asynchronously retrying a function.
 
 1. **retry_exceptions (list or exception):** exceptions to retry on; defaults to `Exception`
 2. **sleeptime_kwargs (dict):** keyword arguments to pass to the sleeptime callback
+3. **retry_if (callable):** optional synchronous predicate passed to ``retry_async``.
 
 **Output:** A function decorator that applies `retry_async` to the decorated function.
 
