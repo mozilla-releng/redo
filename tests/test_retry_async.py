@@ -166,3 +166,33 @@ def test_calculate_no_sleep_time(attempt):
 )
 def test_calculate_sleep_time(attempt, kwargs, min_expected, max_expected):
     assert min_expected <= calculate_sleep_time(attempt, **kwargs) <= max_expected
+
+
+@pytest.mark.asyncio
+async def test_retry_if_async_filters_before_sleep():
+    temporary = ValueError("temporary")
+    permanent = ValueError("permanent")
+    action = mock.AsyncMock(side_effect=[temporary, permanent, "unexpected"])
+    sleep_time = mock.Mock(return_value=0)
+    predicate = mock.Mock(side_effect=lambda exc: exc is temporary)
+
+    with pytest.raises(ValueError) as raised:
+        await retry_async(action, retry_exceptions=ValueError, retry_if=predicate, sleeptime_callback=sleep_time)
+
+    assert raised.value is permanent
+    assert action.await_count == 2
+    assert predicate.call_args_list == [mock.call(temporary), mock.call(permanent)]
+    sleep_time.assert_called_once_with(2)
+
+
+@pytest.mark.asyncio
+async def test_retry_if_async_decorator():
+    action = mock.AsyncMock(side_effect=[ValueError("permanent"), "unexpected"])
+
+    @retriable_async(retry_if=lambda exc: False, sleeptime_kwargs={"delay_factor": 0})
+    async def run():
+        return await action()
+
+    with pytest.raises(ValueError, match="permanent"):
+        await run()
+    action.assert_awaited_once_with()
